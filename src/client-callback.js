@@ -1,32 +1,66 @@
-const grpc = require('grpc')
-const path = require('path')
+const { Socket } = require('net')
 
-const BooksDefinition = grpc.load(path.resolve(__dirname, '../proto/books.proto'))
-const AuthorsDefinition = grpc.load(path.resolve(__dirname, '../proto/authors.proto'))
-
-const authorClient = new AuthorsDefinition.AuthorService('localhost:50051', grpc.credentials.createInsecure())
-const bookClient = new BooksDefinition.BookService('localhost:50051', grpc.credentials.createInsecure())
-
-function handle (err, authors) {
-  if (err) return console.error(err.message)
-  console.log(authors)
+const sockets = []
+// Track connections so the idle keep-alive connection can be left open
+// without preventing this command-line client from ending.
+const originalConnect = Socket.prototype.connect
+Socket.prototype.connect = function () {
+  sockets.push(this)
+  return originalConnect.apply(this, arguments)
 }
 
-authorClient.list({}, handle)
-authorClient.find({ id: '5fbee76ca1280650228170cf' }, handle)
-authorClient.remove({ id: '5fbebfe7b5871a850811b65a' }, handle)
-authorClient.create({ name: 'Isaac Asimov', website: '' }, handle)
-authorClient.update({ id: '5fbebfb8e97724840f6f2831', authorUpdateParams: { name: 'Lucas Santos' } }, handle)
+const { GraftConfig, AuthorHandler, BookHandler, Author, Book } = require('@graft/npm-grpc-books-workshop')
+GraftConfig.host = process.env.GRAFT_HOST || 'ws://localhost:50051/ws'
+GraftConfig.stateless = true
+
+async function display (value) {
+  if (Array.isArray(value)) return Promise.all(value.map(display))
+  if (value instanceof Author) {
+    return { id: value.get_id(), name: value.get_name(), website: value.get_website() }
+  }
+  if (value instanceof Book) {
+    return {
+      id: value.get_id(),
+      title: value.get_title(),
+      publisher: value.get_publisher(),
+      authors: await value.get_authors(),
+      summary: value.get_summary(),
+      isbn: value.get_isbn(),
+      pages: value.get_pages()
+    }
+  }
+  return value
+}
+
+function releaseIdleConnections () {
+  const port = Number(new URL(GraftConfig.host).port)
+  for (const socket of sockets) {
+    if (socket.remotePort === port) socket.unref()
+  }
+}
+
+async function handle (err, result) {
+  if (err) return console.error(err.message)
+  console.log(await display(result))
+}
+
+function call (promise) {
+  return Promise.resolve(promise).then(result => handle(null, result), err => handle(err))
+}
 
 
-bookClient.list({}, handle)
-bookClient.find({ id: '5fbee86be0443b5569d9e57d' }, handle)
-bookClient.create({
-  title: 'Fundação',
-  publisher: 'Aleph',
-  pages: 280,
-  isbn: 'xxxxx',
-  authors: ['5fbee76ca1280650228170cf']
-}, handle)
-bookClient.remove({ id: '5fbee86be0443b5569d9e57d' }, handle)
-bookClient.update({ id: '5fbee86be0443b5569d9e57d', bookUpdateParams: { pages: 250 } }, handle)
+const calls = [
+  AuthorHandler.list(),
+  AuthorHandler.find('5fbee76ca1280650228170cf'),
+  AuthorHandler.remove('5fbebfe7b5871a850811b65a'),
+  AuthorHandler.create('Isaac Asimov', ''),
+  AuthorHandler.update('5fbebfb8e97724840f6f2831', 'Lucas Santos', ''),
+
+  BookHandler.list(),
+  BookHandler.find('5fbee86be0443b5569d9e57d'),
+  BookHandler.create('Fundação', 'Aleph', ['5fbee76ca1280650228170cf'], '', 'xxxxx', 280),
+  BookHandler.remove('5fbee86be0443b5569d9e57d'),
+  BookHandler.update('5fbee86be0443b5569d9e57d', '', '', [], '', '', 250)
+]
+
+Promise.allSettled(calls.map(call)).finally(releaseIdleConnections)

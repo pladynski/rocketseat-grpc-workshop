@@ -1,43 +1,61 @@
 const authorController = new (require('../controllers/AuthorController.js'))
 
-function list (_, callback) {
-  return callback(null, authorController.list())
-}
+class Author {
+  /** @type {string} */ id = ''
+  /** @type {string} */ name = ''
+  /** @type {string} */ website = ''
 
-function find ({ request }, callback) {
-  const id = request.id
-  try {
-    const author = authorController.find(id)
-    return callback(null, author)
-  } catch (error) {
-    return callback(error, null)
+  constructor (author = {}) {
+    this.id = author.id || ''
+    this.name = author.name || ''
+    this.website = author.website || ''
   }
 }
 
-function update ({ request }, callback) {
-  const id = request.id
-  const updateParams = request.authorUpdateParams
-  try {
-    const author = authorController.update(id, updateParams)
-    return callback(null, author)
-  } catch (error) {
-    return callback(error, null)
+class AuthorHandler {
+
+  /** @returns {Author[]} */
+  static list () {
+    return authorController.list().map(author => new Author(author))
   }
+
+  /**
+   * @param {string} id
+   * @returns {Author}
+   */
+  static find (id) {
+    return new Author(authorController.find(id))
+  }
+
+  /**
+   * @param {string} id
+   * @param {string} name
+   * @param {string} website
+   * @returns {Author}
+   */
+  static update (id, name, website) {
+    return new Author(authorController.update(id, { name, website }))
+  }
+
+  /**
+   * @param {string} id
+   * @returns {boolean}
+   */
+  static remove (id) {
+    authorController.delete(id)
+    return true
+  }
+
+  /**
+   * @param {string} name
+   * @param {string} website
+   * @returns {Author}
+   */
+  static create (name, website) {
+    const request = website ? { name, website } : { name }
+    return new Author(authorController.create(request))
+  }
+
 }
 
-function remove ({ request }, callback) {
-  const id = request.id
-  return callback(null, authorController.delete(id))
-}
-
-function create ({ request }, callback) {
-  return callback(null, authorController.create(request))
-}
-
-module.exports = {
-  list,
-  find,
-  remove,
-  create,
-  update
-}
+module.exports = { AuthorHandler, Author }
